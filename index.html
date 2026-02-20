@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Marsh Resilience · Map Explorer</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Playfair+Display:wght@400;600;700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://js.arcgis.com/4.29/esri/themes/dark/main.css">
+<script src="https://js.arcgis.com/4.29/"></script>
+<style>
+:root {
+  --deep:        #0a1628;
+  --mid:         #112240;
+  --surface:     #1a3355;
+  --teal:        #2ec4b6;
+  --gold:        #e8c547;
+  --coral:       #e05c5c;
+  --mist:        #8baec4;
+  --text:        #cfe0ef;
+  --text-dim:    #5a7a94;
+  --marsh-green: #4caf82;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: var(--deep); color: var(--text); font-family: 'DM Sans', sans-serif; }
+
+/* ── Layout ── */
+#app { display: flex; flex-direction: column; height: 100vh; }
+
+#topbar {
+  background: var(--mid);
+  border-bottom: 1px solid rgba(46,196,182,0.2);
+  padding: 10px 20px;
+  display: flex; align-items: center; gap: 20px;
+  flex-shrink: 0; z-index: 10;
+}
+#topbar h1 { font-family: 'Playfair Display', serif; font-size: 20px; color: #e8f4f8; white-space: nowrap; }
+#topbar h1 span { color: var(--teal); }
+.topbar-tag { font-family: 'DM Mono', monospace; font-size: 9px; letter-spacing: 3px; text-transform: uppercase; color: var(--teal); opacity: 0.7; }
+#pick-banner {
+  margin-left: auto;
+  background: rgba(46,196,182,0.08);
+  border: 1px solid rgba(46,196,182,0.25);
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-family: 'DM Mono', monospace;
+  font-size: 11px;
+  color: var(--teal);
+  display: flex; align-items: center; gap: 8px;
+  animation: pulse-border 2s infinite;
+}
+@keyframes pulse-border {
+  0%,100% { border-color: rgba(46,196,182,0.25); }
+  50%      { border-color: rgba(46,196,182,0.6); }
+}
+#pick-banner.has-point { animation: none; border-color: rgba(76,175,130,0.4); background: rgba(76,175,130,0.08); color: var(--marsh-green); }
+
+#dem-url-row {
+  display: flex; align-items: center; gap: 8px;
+  font-family: 'DM Mono', monospace; font-size: 11px; color: var(--mist);
+}
+#dem-url-input {
+  background: var(--surface); border: 1px solid rgba(139,174,196,0.2);
+  border-radius: 6px; color: var(--text); font-family: 'DM Mono', monospace;
+  font-size: 11px; padding: 5px 10px; width: 340px;
+}
+#dem-url-input::placeholder { color: var(--text-dim); }
+#dem-url-btn {
+  background: rgba(46,196,182,0.12); border: 1px solid rgba(46,196,182,0.3);
+  border-radius: 6px; color: var(--teal); font-family: 'DM Mono', monospace;
+  font-size: 11px; padding: 5px 12px; cursor: pointer; white-space: nowrap;
+}
+#dem-url-btn:hover { background: rgba(46,196,182,0.22); }
+
+#main { display: flex; flex: 1; overflow: hidden; }
+
+/* ── Map pane ── */
+#map-pane { flex: 1; position: relative; min-width: 0; }
+#viewDiv { width: 100%; height: 100%; }
+
+/* Map overlays */
+#identify-overlay {
+  position: absolute; bottom: 48px; left: 12px;
+  background: rgba(10,22,40,0.88);
+  border: 1px solid rgba(139,174,196,0.2);
+  border-radius: 10px; padding: 12px 16px;
+  font-family: 'DM Mono', monospace; font-size: 11px;
+  min-width: 200px; backdrop-filter: blur(4px);
+  display: none;
+}
+#identify-overlay.visible { display: block; }
+.id-label { color: var(--text-dim); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
+.id-value { color: var(--teal); font-size: 16px; font-weight: 500; }
+.id-coords { color: var(--text-dim); font-size: 10px; margin-top: 6px; }
+#send-btn {
+  margin-top: 10px; width: 100%;
+  background: rgba(76,175,130,0.15); border: 1px solid rgba(76,175,130,0.4);
+  border-radius: 6px; color: var(--marsh-green); font-family: 'DM Mono', monospace;
+  font-size: 11px; padding: 6px; cursor: pointer; transition: all 0.2s;
+}
+#send-btn:hover { background: rgba(76,175,130,0.3); }
+
+#map-loading {
+  position: absolute; inset: 0; background: rgba(10,22,40,0.7);
+  display: flex; align-items: center; justify-content: center;
+  flex-direction: column; gap: 12px; z-index: 5;
+  font-family: 'DM Mono', monospace; font-size: 12px; color: var(--mist);
+}
+.spinner {
+  width: 32px; height: 32px;
+  border: 2px solid rgba(46,196,182,0.2);
+  border-top-color: var(--teal);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ── Tool pane ── */
+#tool-pane {
+  width: 480px; flex-shrink: 0;
+  background: var(--deep);
+  border-left: 1px solid rgba(139,174,196,0.1);
+  overflow-y: auto;
+  display: flex; flex-direction: column;
+}
+
+/* ── Elevation injection banner ── */
+#elev-injected {
+  background: rgba(76,175,130,0.1);
+  border-bottom: 1px solid rgba(76,175,130,0.2);
+  padding: 10px 16px;
+  font-family: 'DM Mono', monospace; font-size: 11px;
+  display: none; align-items: center; gap: 10px;
+  color: var(--marsh-green);
+}
+#elev-injected.visible { display: flex; }
+#elev-injected .inj-coords { color: var(--text-dim); font-size: 10px; margin-left: auto; }
+
+/* ── Scenario strip ── */
+.scen-strip {
+  background: var(--mid);
+  border-bottom: 1px solid rgba(139,174,196,0.1);
+  padding: 10px 16px;
+  display: flex; gap: 6px;
+  flex-shrink: 0;
+}
+.scen-btn {
+  flex: 1; padding: 8px 6px; border-radius: 8px; cursor: pointer;
+  border: 2px solid rgba(139,174,196,0.15);
+  background: var(--surface); color: var(--text);
+  font-family: 'DM Sans', sans-serif; font-size: 11px;
+  text-align: center; transition: all 0.2s; line-height: 1.4;
+}
+.scen-btn .scen-name { display: block; font-weight: 600; }
+.scen-btn .scen-rate { display: block; font-family: 'DM Mono', monospace; font-size: 9px; color: var(--text-dim); margin-top: 2px; }
+.scen-btn.active { border-color: var(--gold); background: rgba(232,197,71,0.1); color: var(--gold); }
+.scen-btn.active .scen-rate { color: rgba(232,197,71,0.6); }
+
+/* ── Tool content (scrollable) ── */
+#tool-content { padding: 16px; flex: 1; }
+
+.panel { background: var(--mid); border: 1px solid rgba(139,174,196,0.1); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+.panel-title { font-family: 'DM Mono', monospace; font-size: 10px; letter-spacing: 2px; text-transform: uppercase; color: var(--teal); margin-bottom: 14px; }
+.divider { border: none; border-top: 1px solid rgba(139,174,196,0.08); margin: 14px 0; }
+
+/* Controls */
+.control-label { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 6px; }
+.control-name { font-size: 13px; font-weight: 500; }
+.control-unit { font-family: 'DM Mono', monospace; font-size: 10px; color: var(--text-dim); }
+.control-value { font-family: 'DM Mono', monospace; font-size: 18px; color: var(--teal); }
+.control-desc { font-size: 10px; color: var(--text-dim); margin-top: 4px; }
+
+input[type=range] {
+  -webkit-appearance: none; width: 100%; height: 4px;
+  background: rgba(139,174,196,0.15); border-radius: 2px; outline: none;
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 16px; height: 16px;
+  background: var(--teal); border-radius: 50%; cursor: pointer;
+  box-shadow: 0 0 6px rgba(46,196,182,0.4);
+}
+
+/* Marsh type buttons */
+.marsh-btn {
+  width: 100%; font-family: 'DM Sans', sans-serif; font-size: 12px;
+  padding: 10px 12px; border-radius: 8px; cursor: pointer; text-align: left;
+  transition: all 0.2s; line-height: 1.5;
+  display: flex; justify-content: space-between; align-items: center;
+  background: var(--surface); border: 2px solid rgba(139,174,196,0.15); color: var(--text);
+  margin-bottom: 6px;
+}
+.marsh-btn.active { background: rgba(76,175,130,0.12); border-color: var(--marsh-green); color: var(--marsh-green); }
+
+/* Status */
+.status-panel {
+  border-radius: 12px; padding: 14px 16px; margin-bottom: 14px;
+  display: flex; align-items: flex-start; gap: 14px;
+  border: 1px solid rgba(139,174,196,0.1);
+}
+.status-panel.thriving  { background: rgba(76,175,130,0.1); border-color: rgba(76,175,130,0.3); }
+.status-panel.vulnerable{ background: rgba(232,197,71,0.08); border-color: rgba(232,197,71,0.3); }
+.status-panel.drowning  { background: rgba(224,92,92,0.08); border-color: rgba(224,92,92,0.25); }
+.status-icon { font-size: 28px; flex-shrink: 0; }
+.status-label { font-family: 'DM Mono', monospace; font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); margin-bottom: 3px; }
+.status-text  { font-size: 15px; font-weight: 600; color: var(--text); }
+.status-detail{ font-size: 11px; color: var(--text-dim); margin-top: 4px; line-height: 1.5; }
+
+/* Stat cards */
+.stats-row { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-bottom: 14px; }
+.stat-card { background: var(--mid); border: 1px solid rgba(139,174,196,0.1); border-radius: 10px; padding: 12px; text-align: center; }
+.stat-num { font-family: 'DM Mono', monospace; font-size: 20px; }
+.stat-num.positive { color: var(--marsh-green); }
+.stat-num.negative  { color: var(--coral); }
+.stat-num.neutral   { color: var(--mist); }
+.stat-label { font-size: 10px; color: var(--text-dim); margin-top: 4px; line-height: 1.4; }
+
+/* Zone bands */
+.elev-bands { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.elev-band { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface); border: 1px solid rgba(139,174,196,0.1); }
+.elev-band.high { border-color: rgba(46,196,182,0.2); }
+.elev-band.low  { border-color: rgba(76,175,130,0.2); }
+.elev-band-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+.elev-band.high .elev-band-swatch { background: rgba(46,196,182,0.4); }
+.elev-band.low  .elev-band-swatch { background: rgba(76,175,130,0.4); }
+.elev-band-label { font-size: 11px; font-weight: 500; }
+.elev-band-range { font-family: 'DM Mono', monospace; font-size: 10px; color: var(--text-dim); }
+
+/* Tables */
+.proj-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.proj-table th { font-family: 'DM Mono', monospace; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: var(--text-dim); padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(139,174,196,0.1); }
+.proj-table td { padding: 5px 8px; border-bottom: 1px solid rgba(139,174,196,0.05); }
+.td-yr { font-family: 'DM Mono', monospace; color: var(--mist); font-size: 11px; }
+.td-net.pos  { color: var(--marsh-green); }
+.td-net.warn { color: var(--gold); }
+.td-net.neg  { color: var(--coral); }
+
+/* Nourish buttons */
+.nourish-btn {
+  padding: 7px 8px; border-radius: 8px; cursor: pointer; transition: all 0.2s;
+  font-family: 'DM Sans', sans-serif; font-size: 11px;
+  background: var(--surface); border: 2px solid rgba(139,174,196,0.15); color: var(--text);
+}
+.nourish-btn.active { background: rgba(76,175,130,0.12); border-color: var(--marsh-green); color: var(--marsh-green); }
+
+/* Info box */
+.info-box { background: rgba(139,174,196,0.05); border: 1px solid rgba(139,174,196,0.1); border-radius: 10px; padding: 14px; font-size: 11px; color: var(--text-dim); line-height: 1.7; margin-bottom: 14px; }
+
+/* Scrollbar */
+#tool-pane::-webkit-scrollbar { width: 4px; }
+#tool-pane::-webkit-scrollbar-track { background: transparent; }
+#tool-pane::-webkit-scrollbar-thumb { background: rgba(139,174,196,0.2); border-radius: 2px; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Top bar -->
+  <div id="topbar">
+    <div>
+      <div class="topbar-tag">Coastal Marsh Analysis</div>
+      <h1>Marsh Resilience · <span>Map Explorer</span></h1>
+    </div>
+    <div id="dem-url-row">
+      <span>DEM Image Service:</span>
+      <input id="dem-url-input" type="text" placeholder="https://your-org.maps.arcgis.com/…/ImageServer">
+      <button id="dem-url-btn" onclick="loadDEM()">Load</button>
+    </div>
+    <div id="pick-banner">
+      <span>📍</span>
+      <span id="pick-text">Click map to identify elevation</span>
+    </div>
+  </div>
+
+  <div id="main">
+
+    <!-- Map pane -->
+    <div id="map-pane">
+      <div id="viewDiv"></div>
+
+      <!-- Loading overlay -->
+      <div id="map-loading">
+        <div class="spinner"></div>
+        <span>Loading map…</span>
+      </div>
+
+      <!-- Identify result -->
+      <div id="identify-overlay">
+        <div class="id-label">DEM Elevation at Click</div>
+        <div class="id-value" id="id-elev-val">—</div>
+        <div class="id-coords" id="id-coords">—</div>
+        <button id="send-btn" onclick="sendElevToTool()">→ Use this elevation in tool</button>
+      </div>
+    </div>
+
+    <!-- Tool pane -->
+    <div id="tool-pane">
+
+      <!-- Elevation injection banner -->
+      <div id="elev-injected">
+        <span>📍 Elevation set from map</span>
+        <span id="inj-val"></span>
+        <span class="inj-coords" id="inj-coords"></span>
+      </div>
+
+      <!-- SLR scenario strip -->
+      <div class="scen-strip">
+        <button class="scen-btn" data-s="intlow" onclick="applySiteScenario('intlow',this)">
+          <span class="scen-name">🔵 Low</span>
+          <span class="scen-rate">~7.6 mm/yr · +34 cm by 2070</span>
+        </button>
+        <button class="scen-btn active" data-s="inter" onclick="applySiteScenario('inter',this)">
+          <span class="scen-name">🟡 Intermediate</span>
+          <span class="scen-rate">~10.1 mm/yr · +46 cm by 2070</span>
+        </button>
+        <button class="scen-btn" data-s="high" onclick="applySiteScenario('high',this)">
+          <span class="scen-name">🔴 High</span>
+          <span class="scen-rate">~17.6 mm/yr · +79 cm by 2070</span>
+        </button>
+      </div>
+
+      <div id="tool-content">
+
+        <!-- Status -->
+        <div id="status-panel" class="status-panel drowning">
+          <div class="status-icon" id="status-icon">🌊</div>
+          <div>
+            <div class="status-label" id="status-label">Marsh Status at 2070</div>
+            <div class="status-text"  id="status-text">—</div>
+            <div class="status-detail" id="status-detail"></div>
+          </div>
+        </div>
+
+        <!-- Parameters -->
+        <div class="panel">
+          <div class="panel-title">Parameters</div>
+
+          <div style="margin-bottom:16px;">
+            <div style="font-family:'DM Mono',monospace;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--mist);margin-bottom:8px;">Accretion Scenario</div>
+            <button class="marsh-btn active" data-marsh="lowlow" onclick="applyMarshType('lowlow',this)">
+              <span style="font-weight:600;">🌾 Low Marsh — Low</span>
+              <span style="font-family:'DM Mono',monospace;font-size:11px;opacity:0.85;">3.0 mm/yr</span>
+            </button>
+            <button class="marsh-btn" data-marsh="lowhigh" onclick="applyMarshType('lowhigh',this)">
+              <span style="font-weight:600;">🌾 Low Marsh — High</span>
+              <span style="font-family:'DM Mono',monospace;font-size:11px;opacity:0.7;">4.0 mm/yr</span>
+            </button>
+            <button class="marsh-btn" data-marsh="highmarsh" onclick="applyMarshType('highmarsh',this)">
+              <span style="font-weight:600;">🌿 High Marsh</span>
+              <span style="font-family:'DM Mono',monospace;font-size:11px;opacity:0.7;">2.42 mm/yr</span>
+            </button>
+          </div>
+
+          <hr class="divider">
+
+          <div style="margin-bottom:14px;">
+            <div class="control-label">
+              <div><div class="control-name">Marsh Surface Elevation</div><div class="control-unit">ft NAVD88</div></div>
+              <div class="control-value" id="marsh-elev-val">0.98</div>
+            </div>
+            <input type="range" id="marsh-elev-slider" min="0" max="6" step="0.01" value="0.98" oninput="onElevSlider(this)">
+            <div class="elev-bands">
+              <div class="elev-band high" id="zone-band-high" style="display:none;">
+                <div class="elev-band-swatch"></div>
+                <div>
+                  <div class="elev-band-label">🌿 High Marsh zone</div>
+                  <div class="elev-band-range" id="zone-range-high">—</div>
+                </div>
+              </div>
+              <div class="elev-band low" id="zone-band-low">
+                <div class="elev-band-swatch"></div>
+                <div>
+                  <div class="elev-band-label">🌾 Low Marsh zone</div>
+                  <div class="elev-band-range" id="zone-range-low">—</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <hr class="divider">
+
+          <div>
+            <div class="control-label">
+              <div><div class="control-name">Projection End Year</div><div class="control-unit">calendar year</div></div>
+              <div class="control-value" id="horizon-val">2070</div>
+            </div>
+            <input type="range" id="horizon-slider" min="2030" max="2105" step="5" value="2070" oninput="onHorizonSlider(this)">
+            <div class="control-desc">Site data spans 2025–2070. Extend beyond for extrapolation.</div>
+          </div>
+
+          <hr class="divider">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div style="text-align:center;background:var(--surface);border-radius:8px;padding:10px;">
+              <div id="quick-slr" style="font-family:'DM Mono',monospace;font-size:18px;color:#6aacce;">7.0</div>
+              <div style="font-size:10px;color:var(--text-dim);">Initial SLR mm/yr</div>
+            </div>
+            <div style="text-align:center;background:var(--surface);border-radius:8px;padding:10px;">
+              <div id="quick-acc" style="font-family:'DM Mono',monospace;font-size:18px;color:var(--marsh-green);">3.0</div>
+              <div style="font-size:10px;color:var(--text-dim);">Accretion mm/yr</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chart -->
+        <div class="panel">
+          <div class="panel-title">Marsh Surface vs. Rising Tidal Datums · ft NAVD88</div>
+          <canvas id="chart" height="280"></canvas>
+        </div>
+
+        <!-- Stats -->
+        <div class="stats-row">
+          <div class="stat-card">
+            <div class="stat-num" id="stat-net">—</div>
+            <div class="stat-label">Net vertical change / yr (mm)</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-num neutral" id="stat-ratio">—</div>
+            <div class="stat-label">Accretion / SLR ratio</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-num" id="stat-horizon">—</div>
+            <div class="stat-label">Projected net elevation change (cm)</div>
+          </div>
+          <div class="stat-card" id="stat-conv-card" style="display:none;">
+            <div class="stat-num" id="stat-conv" style="color:var(--gold);">—</div>
+            <div class="stat-label">High → Low marsh conversion year</div>
+          </div>
+        </div>
+
+        <!-- Projection table -->
+        <div class="panel">
+          <div class="panel-title">Annual Projections</div>
+          <table class="proj-table">
+            <thead>
+              <tr>
+                <th>Year</th><th>Surface (ft)</th><th>MHW (ft)</th><th>MHHW (ft)</th><th>Net Δ (cm)</th><th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="proj-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Nourishment -->
+        <div class="panel">
+          <div class="panel-title">🏖️ Sand Nourishment Design</div>
+          <div style="font-size:11px;color:var(--text-dim);margin-bottom:12px;line-height:1.6;">
+            Fill elevation needed to maintain the marsh within its tidal-frame zone.
+          </div>
+          <div style="margin-bottom:14px;">
+            <div style="font-family:'DM Mono',monospace;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--mist);margin-bottom:8px;">Target Elevation</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+              <button class="nourish-btn active" onclick="applyNourishTarget('zone-mid',this)">Zone midpoint</button>
+              <button class="nourish-btn" onclick="applyNourishTarget('zone-upper25',this)">Upper 25th pct</button>
+              <button class="nourish-btn" onclick="applyNourishTarget('zone-upper',this)">Zone upper bound</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px;">
+            <div style="background:var(--surface);border-radius:8px;padding:10px;text-align:center;">
+              <div id="nourish-deficit-rate" style="font-family:'DM Mono',monospace;font-size:16px;color:var(--gold);">—</div>
+              <div style="font-size:10px;color:var(--text-dim);margin-top:3px;">Annual deficit (mm/yr)</div>
+            </div>
+            <div style="background:var(--surface);border-radius:8px;padding:10px;text-align:center;">
+              <div id="nourish-total-depth" style="font-family:'DM Mono',monospace;font-size:16px;color:var(--gold);">—</div>
+              <div style="font-size:10px;color:var(--text-dim);margin-top:3px;">Total fill depth (in)</div>
+            </div>
+            <div style="background:var(--surface);border-radius:8px;padding:10px;text-align:center;">
+              <div id="nourish-vol-acre" style="font-family:'DM Mono',monospace;font-size:16px;color:var(--gold);">—</div>
+              <div style="font-size:10px;color:var(--text-dim);margin-top:3px;">Volume (cy/acre)</div>
+            </div>
+          </div>
+          <div style="font-family:'DM Mono',monospace;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--mist);margin-bottom:8px;">Cumulative Fill Depth</div>
+          <canvas id="nourish-chart" height="200" style="display:block;width:100%;"></canvas>
+          <div style="font-family:'DM Mono',monospace;font-size:10px;letter-spacing:2px;text-transform:uppercase;color:var(--mist);margin:14px 0 8px;">Schedule by Interval</div>
+          <table class="proj-table" style="font-size:11px;">
+            <thead>
+              <tr><th>Period</th><th>Surface (ft)</th><th>Zone (ft)</th><th>SLR (in)</th><th>Acc (in)</th><th>Fill (in)</th><th>cy/acre</th></tr>
+            </thead>
+            <tbody id="nourish-table-body"></tbody>
+          </table>
+        </div>
+
+        <div class="info-box">
+          <strong>How to read this:</strong> The shaded band is the viable marsh zone defined in the <em>tidal frame</em> — it rises with SLR-driven MHW/MHHW. Low marsh occupies the 0.76 ft band below MHW; high marsh occupies the band between MHW and MHHW. Click anywhere on the map to identify the DEM elevation and populate the surface elevation slider automatically.
+        </div>
+
+      </div><!-- /tool-content -->
+    </div><!-- /tool-pane -->
+  </div><!-- /main -->
+</div><!-- /app -->
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  MARSH RESILIENCE LOGIC  (identical to standalone tool)
+// ═══════════════════════════════════════════════════════════
+const BASE_YR = 2025;
+const MM_PER_FT = 304.8;
+
+const ELEV = {
+  lowFloor: 0.60, mhw2025: 1.36, mhhw2025: 1.67,
+  lowMid:  (0.60 + 1.36) / 2,
+  highMid: (1.36 + 1.67) / 2,
+};
+
+const DATUM_PROJ = {
+  intlow: {
+    mhw:  {2025:1.360,2030:1.470,2050:1.990,2070:2.480},
+    mhhw: {2025:1.670,2030:1.780,2050:2.300,2070:2.790},
+    mtl:  {2025:0.420,2030:0.530,2050:1.050,2070:1.540},
+  },
+  inter: {
+    mhw:  {2025:1.360,2030:1.475,2050:2.065,2070:2.855},
+    mhhw: {2025:1.670,2030:1.785,2050:2.375,2070:3.165},
+    mtl:  {2025:0.420,2030:0.535,2050:1.125,2070:1.915},
+  },
+  high: {
+    mhw:  {2025:1.360,2030:1.475,2050:2.395,2070:3.965},
+    mhhw: {2025:1.670,2030:1.785,2050:2.705,2070:4.275},
+    mtl:  {2025:0.420,2030:0.535,2050:1.455,2070:3.025},
+  }
+};
+
+const SCENARIOS = {
+  intlow: { label:'Low',          initSlr:6.7, accel:0.04, segs:[{s:0,e:5,r:6.71},{s:5,e:25,r:7.92},{s:25,e:45,r:7.47}] },
+  inter:  { label:'Intermediate', initSlr:7.0, accel:0.13, segs:[{s:0,e:5,r:7.01},{s:5,e:25,r:8.99},{s:25,e:45,r:12.04}] },
+  high:   { label:'High',         initSlr:7.0, accel:0.38, segs:[{s:0,e:5,r:7.01},{s:5,e:25,r:14.02},{s:25,e:45,r:23.93}] }
+};
+
+const MARSH_ACC = { lowlow:3.0, lowhigh:4.0, highmarsh:2.42 };
+
+let activeSc    = 'inter';
+let activeMarsh = 'lowlow';
+let activeNourishTarget = 'zone-mid';
+let params = { endYear:2070, marshElev:0.98 };
+
+function getMarshCategory() { return activeMarsh === 'highmarsh' ? 'high' : 'low'; }
+function getAccretion()     { return MARSH_ACC[activeMarsh]; }
+
+function interpDatum(d, absYr) {
+  const anchors = [2025,2030,2050,2070];
+  if (absYr <= 2025) return d[2025];
+  if (absYr >= 2070) { const s=(d[2070]-d[2050])/20; return d[2070]+s*(absYr-2070); }
+  for (let i=0; i<anchors.length-1; i++) {
+    const a=anchors[i], b=anchors[i+1];
+    if (absYr>=a && absYr<=b) return d[a]+(absYr-a)/(b-a)*(d[b]-d[a]);
+  }
+  return d[2025];
+}
+function getDatumAtYear(key, yr) { return interpDatum(DATUM_PROJ[activeSc][key], BASE_YR+yr); }
+function getMarshElevAtYear(yr)  { return params.marshElev + (getAccretion()*yr)/MM_PER_FT; }
+
+function getViableBoundsAtYear(yr) {
+  const mhw=getDatumAtYear('mhw',yr), mhhw=getDatumAtYear('mhhw',yr);
+  return getMarshCategory()==='low'
+    ? {lower:mhw-0.76, upper:mhw}
+    : {lower:mhw,      upper:mhhw};
+}
+function isZoneBreachedAtYear(yr) { return getMarshElevAtYear(yr) < (getDatumAtYear('mhw',yr)-0.76); }
+function isHighToLowAtYear(yr)    { return getMarshElevAtYear(yr) < getDatumAtYear('mhw',yr); }
+
+function getSiteRate(yr) {
+  const segs=SCENARIOS[activeSc].segs;
+  for (const s of segs) if (yr>s.s && yr<=s.e) return s.r;
+  return segs[segs.length-1].r;
+}
+
+function getNourishTargetElevAtYear(yr) {
+  const b=getViableBoundsAtYear(yr);
+  if (activeNourishTarget==='zone-upper')   return b.upper;
+  if (activeNourishTarget==='zone-upper25') return b.lower+(b.upper-b.lower)*0.75;
+  return (b.lower+b.upper)/2;
+}
+function getFillDepthAtYear(yr) { return Math.max(0, getNourishTargetElevAtYear(yr)-getMarshElevAtYear(yr)); }
+
+// ═══════════════════════════════════════════════════════════
+//  MAP + IDENTIFY  (ArcGIS Maps SDK 4.29)
+// ═══════════════════════════════════════════════════════════
+let mapView = null;
+let demLayer = null;
+let clickedPoint = null;
+let pendingElev = null;
+
+function initMap() {
+  require([
+    'esri/Map',
+    'esri/views/MapView',
+    'esri/layers/ImageryLayer',
+    'esri/widgets/Search',
+    'esri/widgets/ScaleBar',
+    'esri/Graphic',
+    'esri/layers/GraphicsLayer',
+    'esri/symbols/SimpleMarkerSymbol',
+  ], function(Map, MapView, ImageryLayer, Search, ScaleBar, Graphic, GraphicsLayer, SimpleMarkerSymbol) {
+
+  const clickLayer = new GraphicsLayer();
+
+  const map = new Map({
+    basemap: 'dark-gray-vector',
+    layers: [clickLayer]
+  });
+
+  mapView = new MapView({
+    container: 'viewDiv',
+    map,
+    center: [-76.0, 38.9],   // Chesapeake Bay default — user will navigate to site
+    zoom: 11,
+    ui: { components: ['zoom','compass'] }
+  });
+
+  const search = new Search({ view: mapView });
+  mapView.ui.add(search, 'top-left');
+  const scalebar = new ScaleBar({ view: mapView, unit: 'dual' });
+  mapView.ui.add(scalebar, 'bottom-left');
+
+  mapView.when(() => {
+    document.getElementById('map-loading').style.display = 'none';
+  });
+
+  // Click handler — identify DEM if loaded, else just show coords
+  mapView.on('click', async evt => {
+    const lon = evt.mapPoint.longitude.toFixed(5);
+    const lat  = evt.mapPoint.latitude.toFixed(5);
+    clickedPoint = evt.mapPoint;
+
+    // Place click marker
+    clickLayer.removeAll();
+    clickLayer.add(new Graphic({
+      geometry: evt.mapPoint,
+      symbol: new SimpleMarkerSymbol({
+        style: 'circle', color: [46,196,182,0.9],
+        size: 12, outline: { color: [10,22,40], width: 2 }
+      })
+    }));
+
+    const overlay = document.getElementById('identify-overlay');
+    const coordEl = document.getElementById('id-coords');
+    coordEl.textContent = `${lat}° N  ${lon}° W`;
+    overlay.classList.add('visible');
+
+    if (demLayer) {
+      document.getElementById('id-elev-val').textContent = 'Querying…';
+      try {
+        // SDK 4.x: use fetchImage pixel value at the clicked map point
+        const result = await demLayer.identify(
+          evt.mapPoint,
+          { returnPixelValues: true, returnCatalogItems: false }
+        );
+        // result.value may be a string like "1.234" or an array
+        const raw = result && result.value != null ? result.value : null;
+        const val = raw !== null ? parseFloat(Array.isArray(raw) ? raw[0] : raw) : null;
+        if (val !== null && isFinite(val)) {
+          pendingElev = val;
+          document.getElementById('id-elev-val').textContent = val.toFixed(3) + ' ft';
+          document.getElementById('send-btn').style.display = '';
+        } else {
+          document.getElementById('id-elev-val').textContent = 'No data at this location';
+          document.getElementById('send-btn').style.display = 'none';
+          pendingElev = null;
+        }
+      } catch(e) {
+        document.getElementById('id-elev-val').textContent = 'Identify failed';
+        document.getElementById('send-btn').style.display = 'none';
+        pendingElev = null;
+      }
+    } else {
+      document.getElementById('id-elev-val').textContent = 'Load a DEM to identify elevation';
+      document.getElementById('send-btn').style.display = 'none';
+    }
+
+    // Update pick banner
+    document.getElementById('pick-text').textContent = `${lat}° N, ${lon}° W`;
+    document.getElementById('pick-banner').classList.add('has-point');
+  });
+
+
+  // Expose instances for loadDEM (called from HTML onclick)
+  window._mapInst         = map;
+  window._mapViewInst     = mapView;
+  window._ImageryLayerCls = ImageryLayer;
+  }); // end require callback
+} // end initMap
+
+initMap();
+
+function loadDEM() {
+  const url = document.getElementById('dem-url-input').value.trim();
+  if (!url) { alert('Paste your Image Service URL first.'); return; }
+  const map             = window._mapInst;
+  const mapViewInst     = window._mapViewInst;
+  const ImageryLayerCls = window._ImageryLayerCls;
+  if (!map || !ImageryLayerCls) { alert('Map not ready yet, try again in a moment.'); return; }
+
+  if (demLayer) { map.remove(demLayer); demLayer = null; }
+
+  demLayer = new ImageryLayerCls({ url, opacity: 0.7, title: 'DEM (ft NAVD88)' });
+  map.add(demLayer, 0);
+
+  demLayer.when(() => {
+    const ext = demLayer.fullExtent;
+    if (ext) mapViewInst.goTo(ext).catch(()=>{});
+    document.getElementById('dem-url-btn').textContent = '\u2713 Loaded';
+    document.getElementById('dem-url-btn').style.borderColor = 'rgba(76,175,130,0.5)';
+    document.getElementById('dem-url-btn').style.color = 'var(--marsh-green)';
+  }).catch(() => {
+    alert('Could not load that Image Service. Check the URL and sharing settings.');
+  });
+}
+function sendElevToTool() {
+  if (pendingElev === null) return;
+  const elev = Math.max(0, Math.min(6, pendingElev));
+  params.marshElev = elev;
+
+  const slider = document.getElementById('marsh-elev-slider');
+  slider.value = elev;
+  document.getElementById('marsh-elev-val').textContent = elev.toFixed(2);
+
+  const banner = document.getElementById('elev-injected');
+  document.getElementById('inj-val').textContent = elev.toFixed(3) + ' ft NAVD88';
+  const coords = document.getElementById('id-coords').textContent;
+  document.getElementById('inj-coords').textContent = coords;
+  banner.classList.add('visible');
+
+  update();
+
+  // Close overlay
+  document.getElementById('identify-overlay').classList.remove('visible');
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UI HANDLERS
+// ═══════════════════════════════════════════════════════════
+function applySiteScenario(sc, btn) {
+  activeSc = sc;
+  document.querySelectorAll('.scen-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  update();
+}
+
+function applyMarshType(marsh, btn) {
+  activeMarsh = marsh;
+  document.querySelectorAll('.marsh-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const def = marsh==='highmarsh' ? ELEV.highMid : ELEV.lowMid;
+  // Only reset if banner not showing (i.e. not set from map)
+  if (!document.getElementById('elev-injected').classList.contains('visible')) {
+    params.marshElev = def;
+    document.getElementById('marsh-elev-slider').value = def;
+    document.getElementById('marsh-elev-val').textContent = def.toFixed(2);
+  }
+  update();
+}
+
+function onElevSlider(el) {
+  params.marshElev = parseFloat(el.value);
+  document.getElementById('marsh-elev-val').textContent = params.marshElev.toFixed(2);
+  // Clear injected banner if user manually moves slider
+  document.getElementById('elev-injected').classList.remove('visible');
+  update();
+}
+
+function onHorizonSlider(el) {
+  params.endYear = parseInt(el.value);
+  document.getElementById('horizon-val').textContent = params.endYear;
+  update();
+}
+
+function applyNourishTarget(target, btn) {
+  activeNourishTarget = target;
+  document.querySelectorAll('.nourish-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  update();
+}
+
+function syncElevDisplay() {
+  const isHigh = getMarshCategory() === 'high';
+  const highBand = document.getElementById('zone-band-high');
+  const mhw  = getDatumAtYear('mhw',  0);
+  const mhhw = getDatumAtYear('mhhw', 0);
+  highBand.style.display = isHigh ? '' : 'none';
+  document.getElementById('zone-range-high').textContent =
+    `MHW ${mhw.toFixed(2)} ft to MHHW ${mhhw.toFixed(2)} ft (2025 baseline), tracks tidal frame`;
+  document.getElementById('zone-range-low').textContent =
+    `${(mhw-0.76).toFixed(2)} ft to MHW ${mhw.toFixed(2)} ft (2025 baseline), tracks tidal frame`;
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CHART — Marsh surface vs datums
+// ═══════════════════════════════════════════════════════════
+function drawChart() {
+  const canvas = document.getElementById('chart');
+  const dpr = window.devicePixelRatio||1;
+  const W = canvas.parentElement.clientWidth - 32;
+  const H = 280;
+  canvas.width=W*dpr; canvas.height=H*dpr;
+  canvas.style.width=W+'px'; canvas.style.height=H+'px';
+  const ctx=canvas.getContext('2d');
+  ctx.scale(dpr,dpr);
+
+  const horizon=params.endYear-BASE_YR;
+  const step=Math.max(1,Math.floor(horizon/60));
+  const years=[],marshElev=[],mhwLine=[],mhhwLine=[],mtlLine=[];
+  for(let y=0;y<=horizon;y++){
+    if(y%step===0){
+      years.push(y);
+      marshElev.push(getMarshElevAtYear(y));
+      mhwLine.push(getDatumAtYear('mhw',y));
+      mhhwLine.push(getDatumAtYear('mhhw',y));
+      mtlLine.push(getDatumAtYear('mtl',y));
+    }
+  }
+
+  const ml=54,mr=36,mt=18,mb=36,cw=W-ml-mr,ch=H-mt-mb;
+  const allVals=[...marshElev,...mhwLine,...mhhwLine,...mtlLine,ELEV.lowFloor];
+  const maxV=Math.max(...allVals)*1.06, minV=Math.min(...allVals)*0.88, range=maxV-minV||1;
+
+  ctx.fillStyle='#112240'; ctx.fillRect(0,0,W,H);
+  const toX=i=>ml+(years[i]/horizon)*cw;
+  const toY=v=>mt+ch-((v-minV)/range)*ch;
+  const xAtYr=yr=>ml+(yr/horizon)*cw;
+
+  // Gridlines
+  ctx.strokeStyle='rgba(139,174,196,0.07)'; ctx.lineWidth=1;
+  for(let i=0;i<=5;i++){const y=mt+(ch/5)*i;ctx.beginPath();ctx.moveTo(ml,y);ctx.lineTo(ml+cw,y);ctx.stroke();}
+
+  // Zone bands
+  const isLow=getMarshCategory()==='low';
+  function getLowBounds(yr){const m=getDatumAtYear('mhw',yr);return{lower:m-0.76,upper:m};}
+  function getHighBounds(yr){const m=getDatumAtYear('mhw',yr),mh=getDatumAtYear('mhhw',yr);return{lower:m,upper:mh};}
+
+  function drawBand(getBounds,fill,edge){
+    ctx.beginPath();
+    for(let i=0;i<years.length;i++){const b=getBounds(years[i]);i===0?ctx.moveTo(toX(i),toY(b.upper)):ctx.lineTo(toX(i),toY(b.upper));}
+    for(let i=years.length-1;i>=0;i--){const b=getBounds(years[i]);ctx.lineTo(toX(i),toY(b.lower));}
+    ctx.closePath();ctx.fillStyle=fill;ctx.fill();
+    ctx.setLineDash([3,5]);ctx.lineWidth=1;ctx.strokeStyle=edge;
+    ['upper','lower'].forEach(k=>{
+      ctx.beginPath();
+      for(let i=0;i<years.length;i++){const b=getBounds(years[i]);i===0?ctx.moveTo(toX(i),toY(b[k])):ctx.lineTo(toX(i),toY(b[k]));}
+      ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+
+  if(isLow){
+    drawBand(getLowBounds,'rgba(76,175,130,0.12)','rgba(76,175,130,0.4)');
+    const b0=getLowBounds(0);
+    ctx.font='9px DM Mono,monospace';ctx.textAlign='right';ctx.fillStyle='rgba(76,175,130,0.4)';
+    ctx.fillText(b0.upper.toFixed(2)+' ft',ml-4,toY(b0.upper)+3);
+    ctx.fillText(b0.lower.toFixed(2)+' ft',ml-4,toY(b0.lower)+3);
+  } else {
+    drawBand(getLowBounds,'rgba(76,175,130,0.10)','rgba(76,175,130,0.3)');
+    drawBand(getHighBounds,'rgba(46,196,182,0.12)','rgba(46,196,182,0.4)');
+    const lo=getLowBounds(0),hi=getHighBounds(0);
+    ctx.font='9px DM Mono,monospace';ctx.textAlign='right';
+    ctx.fillStyle='rgba(46,196,182,0.5)';ctx.fillText('High '+hi.upper.toFixed(2)+' ft',ml-4,toY(hi.upper)+3);
+    ctx.fillStyle='rgba(46,196,182,0.4)';ctx.fillText('MHW '+hi.lower.toFixed(2)+' ft',ml-4,toY(hi.lower)+3);
+    ctx.fillStyle='rgba(76,175,130,0.4)';ctx.fillText('Low '+lo.lower.toFixed(2)+' ft',ml-4,toY(lo.lower)+3);
+    ctx.textAlign='left';
+    ctx.fillStyle='rgba(46,196,182,0.35)';ctx.font='8px DM Mono,monospace';ctx.fillText('High Marsh',ml+4,toY((hi.upper+hi.lower)/2)+3);
+    ctx.fillStyle='rgba(76,175,130,0.35)';ctx.fillText('Low Marsh',ml+4,toY((lo.upper+lo.lower)/2)+3);
+  }
+
+  // Datum lines
+  function datumLine(data,color,label,dash=[]){
+    ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.setLineDash(dash);
+    for(let i=0;i<years.length;i++)i===0?ctx.moveTo(toX(i),toY(data[i])):ctx.lineTo(toX(i),toY(data[i]));
+    ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle=color;ctx.font='9px DM Mono,monospace';ctx.textAlign='left';
+    ctx.fillText(label,ml+cw+4,toY(data[data.length-1])+3);
+  }
+  datumLine(mtlLine,'rgba(90,122,148,0.6)','MTL',[2,4]);
+  datumLine(mhwLine,'rgba(106,172,206,0.8)','MHW');
+  datumLine(mhhwLine,'rgba(46,196,182,0.85)','MHHW');
+
+  // Transition years (exact scan)
+  let convYrOff=null,breachYrOff=null;
+  for(let y=1;y<=horizon;y++){
+    if(convYrOff===null&&!isLow&&isHighToLowAtYear(y))convYrOff=y;
+    if(breachYrOff===null&&isZoneBreachedAtYear(y))breachYrOff=y;
+  }
+
+  // Surface line — split at transitions
+  function segColor(yrOff){
+    if(breachYrOff!==null&&yrOff>=breachYrOff)return'#e05c5c';
+    if(!isLow&&convYrOff!==null&&yrOff>=convYrOff)return'#e8c547';
+    return'#4caf82';
+  }
+  const transitions=[];
+  if(!isLow&&convYrOff!==null)transitions.push(convYrOff);
+  if(breachYrOff!==null)transitions.push(breachYrOff);
+  transitions.sort((a,b)=>a-b);
+
+  for(let i=0;i<years.length-1;i++){
+    const y0=years[i],y1=years[i+1],x0=toX(i),x1=toX(i+1),e0=marshElev[i],e1=marshElev[i+1];
+    const cuts=transitions.filter(t=>t>y0&&t<y1);
+    const segs=[];let py=y0,px=x0,pe=e0;
+    for(const t of cuts){
+      const f=(t-y0)/(y1-y0),cx=x0+f*(x1-x0),ce=e0+f*(e1-e0);
+      segs.push([py,t,px,cx,pe,ce]);py=t;px=cx;pe=ce;
+    }
+    segs.push([py,y1,px,x1,pe,e1]);
+    for(const[sy0,,sx0,sx1,se0,se1]of segs){
+      ctx.beginPath();ctx.strokeStyle=segColor(sy0);ctx.lineWidth=2.5;ctx.setLineDash([]);
+      ctx.moveTo(sx0,toY(se0));ctx.lineTo(sx1,toY(se1));ctx.stroke();
+    }
+  }
+
+  // Threshold verticals
+  if(!isLow&&convYrOff!==null){
+    const cx=xAtYr(convYrOff);
+    ctx.strokeStyle='rgba(232,197,71,0.5)';ctx.lineWidth=1.5;ctx.setLineDash([4,4]);
+    ctx.beginPath();ctx.moveTo(cx,mt);ctx.lineTo(cx,mt+ch);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='rgba(232,197,71,0.7)';ctx.font='9px DM Mono,monospace';ctx.textAlign='center';
+    ctx.fillText('↓ H→L '+(BASE_YR+convYrOff),cx,mt+10);
+  }
+  if(breachYrOff!==null){
+    const bx=xAtYr(breachYrOff);
+    ctx.strokeStyle='rgba(224,92,92,0.6)';ctx.lineWidth=1.5;ctx.setLineDash([4,4]);
+    ctx.beginPath();ctx.moveTo(bx,mt);ctx.lineTo(bx,mt+ch);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='rgba(224,92,92,0.8)';ctx.font='9px DM Mono,monospace';ctx.textAlign='center';
+    const labelY=(!isLow&&convYrOff!==null)?mt+20:mt+10;
+    ctx.fillText('↓ Breach '+(BASE_YR+breachYrOff),bx,labelY);
+  }
+
+  // Milestone verticals
+  [2030,2050,2070].forEach(absYr=>{
+    const relYr=absYr-BASE_YR;if(relYr>horizon)return;
+    const x=xAtYr(relYr);
+    ctx.strokeStyle='rgba(139,174,196,0.13)';ctx.setLineDash([2,4]);ctx.lineWidth=1;
+    ctx.beginPath();ctx.moveTo(x,mt);ctx.lineTo(x,mt+ch);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='rgba(139,174,196,0.4)';ctx.font='9px DM Mono,monospace';ctx.textAlign='center';
+    ctx.fillText(absYr,x,mt+ch+22);
+  });
+
+  // Axes + Y labels
+  ctx.strokeStyle='rgba(139,174,196,0.25)';ctx.lineWidth=1;ctx.setLineDash([]);
+  ctx.beginPath();ctx.moveTo(ml,mt);ctx.lineTo(ml,mt+ch);ctx.lineTo(ml+cw,mt+ch);ctx.stroke();
+  ctx.fillStyle='rgba(139,174,196,0.6)';ctx.font='10px DM Mono,monospace';ctx.textAlign='right';
+  for(let i=0;i<=5;i++){const v=minV+(range/5)*(5-i);ctx.fillText(v.toFixed(2),ml-6,mt+(ch/5)*i+3);}
+  ctx.textAlign='left';ctx.fillStyle='rgba(139,174,196,0.4)';ctx.font='9px DM Mono,monospace';
+  ctx.fillText('2025',ml,mt+ch+22);ctx.textAlign='right';ctx.fillText(params.endYear,ml+cw,mt+ch+22);
+}
+
+// ═══════════════════════════════════════════════════════════
+//  CHART — Nourishment
+// ═══════════════════════════════════════════════════════════
+function drawNourishChart(fillByYear) {
+  const canvas=document.getElementById('nourish-chart');
+  const dpr=window.devicePixelRatio||1;
+  const W=canvas.parentElement.clientWidth-32;
+  const H=200;
+  canvas.width=W*dpr;canvas.height=H*dpr;
+  canvas.style.width=W+'px';canvas.style.height=H+'px';
+  const ctx=canvas.getContext('2d');
+  ctx.scale(dpr,dpr);
+
+  const horizon=params.endYear-BASE_YR;
+  const ml=54,mr=50,mt=18,mb=34,cw=W-ml-mr,ch=H-mt-mb;
+  const maxFill=Math.max(...fillByYear.map(d=>d.fillIn),0.1);
+  const maxVol=Math.max(...fillByYear.map(d=>d.volCy),1);
+
+  ctx.fillStyle='#112240';ctx.fillRect(0,0,W,H);
+  const toX=yr=>ml+(yr/horizon)*cw;
+  const toY=val=>mt+ch-(val/maxFill)*ch;
+
+  ctx.strokeStyle='rgba(139,174,196,0.07)';ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){const y=mt+(ch/4)*i;ctx.beginPath();ctx.moveTo(ml,y);ctx.lineTo(ml+cw,y);ctx.stroke();}
+
+  // Filled area
+  ctx.beginPath();ctx.moveTo(toX(fillByYear[0].yr),toY(0));
+  for(const d of fillByYear)ctx.lineTo(toX(d.yr),toY(d.fillIn));
+  ctx.lineTo(toX(fillByYear[fillByYear.length-1].yr),toY(0));
+  ctx.closePath();ctx.fillStyle='rgba(232,197,71,0.12)';ctx.fill();
+
+  // Line
+  ctx.beginPath();ctx.strokeStyle='rgba(232,197,71,0.85)';ctx.lineWidth=2.5;ctx.setLineDash([]);
+  for(let i=0;i<fillByYear.length;i++){const d=fillByYear[i];i===0?ctx.moveTo(toX(d.yr),toY(d.fillIn)):ctx.lineTo(toX(d.yr),toY(d.fillIn));}
+  ctx.stroke();
+
+  // Milestones
+  [2030,2050,2070].forEach(absYr=>{
+    const rel=absYr-BASE_YR;if(rel>horizon)return;
+    const x=toX(rel);
+    ctx.strokeStyle='rgba(139,174,196,0.13)';ctx.lineWidth=1;ctx.setLineDash([2,4]);
+    ctx.beginPath();ctx.moveTo(x,mt);ctx.lineTo(x,mt+ch);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='rgba(139,174,196,0.4)';ctx.font='9px DM Mono,monospace';ctx.textAlign='center';
+    ctx.fillText(absYr,x,mt+ch+22);
+  });
+
+  // Axes
+  ctx.strokeStyle='rgba(139,174,196,0.25)';ctx.lineWidth=1;ctx.setLineDash([]);
+  ctx.beginPath();ctx.moveTo(ml,mt);ctx.lineTo(ml,mt+ch);ctx.lineTo(ml+cw,mt+ch);ctx.stroke();
+
+  // Y labels left (inches)
+  ctx.fillStyle='rgba(139,174,196,0.6)';ctx.font='10px DM Mono,monospace';ctx.textAlign='right';
+  for(let i=0;i<=4;i++){const v=maxFill*(4-i)/4;ctx.fillText(v.toFixed(1)+'"',ml-6,mt+(ch/4)*i+3);}
+
+  // Y labels right (cy/acre)
+  ctx.fillStyle='rgba(232,197,71,0.45)';ctx.textAlign='left';
+  for(let i=0;i<=4;i++){const v=maxVol*(4-i)/4;ctx.fillText(Math.round(v)+' cy',ml+cw+6,mt+(ch/4)*i+3);}
+
+  ctx.fillStyle='rgba(139,174,196,0.4)';ctx.font='9px DM Mono,monospace';
+  ctx.textAlign='left';ctx.fillText('2025',ml,mt+ch+22);
+  ctx.textAlign='right';ctx.fillText(params.endYear,ml+cw,mt+ch+22);
+
+  if(!fillByYear.some(d=>d.fillIn>0.01)){
+    ctx.fillStyle='rgba(76,175,130,0.85)';ctx.font='12px DM Sans,sans-serif';ctx.textAlign='center';
+    ctx.fillText('✓ No fill required — accretion keeps pace with SLR',ml+cw/2,mt+ch/2);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+//  UPDATE — wires everything together
+// ═══════════════════════════════════════════════════════════
+function update() {
+  const acc=getAccretion();
+  const horizon=params.endYear-BASE_YR;
+  const initSlr=SCENARIOS[activeSc].initSlr;
+  const isHigh=getMarshCategory()==='high';
+
+  syncElevDisplay();
+
+  // Cumulative SLR & accretion
+  let cumSlr=0;
+  for(let y=1;y<=horizon;y++)cumSlr+=getSiteRate(y)/10;
+  const cumAcc=acc*horizon/10;
+  const cumNet=cumAcc-cumSlr;
+  const ratio=acc/initSlr;
+  const net=acc-initSlr;
+
+  // Breach/conversion scan
+  let breachYear=null,convYear=null;
+  for(let y=1;y<=horizon;y++){
+    if(convYear===null&&isHigh&&isHighToLowAtYear(y))convYear=BASE_YR+y;
+    if(breachYear===null&&isZoneBreachedAtYear(y))breachYear=BASE_YR+y;
+  }
+
+  const finalElev=getMarshElevAtYear(horizon);
+  const finalMhw=getDatumAtYear('mhw',horizon);
+  const breached=isZoneBreachedAtYear(horizon);
+  const h2l=isHigh&&isHighToLowAtYear(horizon);
+
+  const panel=document.getElementById('status-panel');
+  const marshLabel=activeMarsh==='highmarsh'?'High Marsh':activeMarsh==='lowhigh'?'Low Marsh (High)':'Low Marsh (Low)';
+  panel.className='status-panel';
+  document.getElementById('status-label').textContent=`Marsh Status at ${params.endYear}`;
+
+  if(!breached&&!h2l){
+    panel.classList.add('thriving');
+    document.getElementById('status-icon').textContent='🌿';
+    document.getElementById('status-text').textContent='Zone Intact';
+    document.getElementById('status-detail').textContent=`${marshLabel} surface (${finalElev.toFixed(2)} ft) — rising MHW (${finalMhw.toFixed(2)} ft) has not breached the zone.`;
+  } else if(!breached&&h2l){
+    panel.classList.add('vulnerable');
+    document.getElementById('status-icon').textContent='⚠️';
+    document.getElementById('status-text').textContent='Converting to Low Marsh';
+    document.getElementById('status-detail').textContent=`Converted in ${convYear}. Surface (${finalElev.toFixed(2)} ft) is below rising MHW (${finalMhw.toFixed(2)} ft) but above low marsh floor.`;
+  } else {
+    panel.classList.add('drowning');
+    document.getElementById('status-icon').textContent='🌊';
+    document.getElementById('status-text').textContent='Zone Breached';
+    document.getElementById('status-detail').textContent=`Breached in ${breachYear||convYear}. Surface (${finalElev.toFixed(2)} ft) below marsh floor — mudflat conversion risk.`;
+  }
+
+  // Stat cards
+  const sn=document.getElementById('stat-net');
+  sn.textContent=(net>=0?'+':'')+net.toFixed(1);
+  sn.className='stat-num '+(net>=0?'positive':'negative');
+  document.getElementById('stat-ratio').textContent=ratio.toFixed(2)+'x';
+  const sh=document.getElementById('stat-horizon');
+  sh.textContent=(cumNet>=0?'+':'')+cumNet.toFixed(1);
+  sh.className='stat-num '+(cumNet>=0?'positive':'negative');
+  document.getElementById('quick-slr').textContent=initSlr.toFixed(1);
+  document.getElementById('quick-acc').textContent=acc.toFixed(2);
+
+  const convCard=document.getElementById('stat-conv-card');
+  if(isHigh){
+    convCard.style.display='';
+    const ce=document.getElementById('stat-conv');
+    ce.textContent=convYear?String(convYear):'None';
+    ce.style.color=convYear?'var(--gold)':'var(--marsh-green)';
+  } else { convCard.style.display='none'; }
+
+  // Projection table
+  const tableRows=[];
+  const milestones=[0,5,25,45].filter(y=>y<=horizon);
+  if(milestones[milestones.length-1]!==horizon)milestones.push(horizon);
+  for(const y of milestones){
+    const absYr=BASE_YR+y;
+    const sf=getMarshElevAtYear(y);
+    const mhw=getDatumAtYear('mhw',y);
+    const mhhw=getDatumAtYear('mhhw',y);
+    let cumN=0;for(let i=1;i<=y;i++)cumN+=getSiteRate(i)/10;
+    const netCm=(acc*y/10)-cumN;
+    const br=isZoneBreachedAtYear(y);
+    const h2lY=isHigh&&isHighToLowAtYear(y);
+    const statusTxt=br?'🔴 Breached':h2lY?'🟡 Low Marsh':'✅ Intact';
+    tableRows.push(`<tr>
+      <td class="td-yr">${absYr}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;">${sf.toFixed(3)}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;">${mhw.toFixed(2)}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;">${mhhw.toFixed(2)}</td>
+      <td class="td-net ${netCm>=0?'pos':'neg'}" style="font-family:'DM Mono',monospace;font-size:11px;">${(netCm>=0?'+':'')+netCm.toFixed(1)}</td>
+      <td style="font-size:11px;">${statusTxt}</td>
+    </tr>`);
+  }
+  document.getElementById('proj-body').innerHTML=tableRows.join('');
+
+  // Nourishment
+  const CY=134.44;
+  const slrRate=SCENARIOS[activeSc].initSlr;
+  const deficit=Math.max(0,slrRate-acc);
+  const totalFillIn=getFillDepthAtYear(horizon)*12;
+  const totalVol=totalFillIn*CY;
+  document.getElementById('nourish-deficit-rate').textContent=deficit>0?deficit.toFixed(1):'0';
+  document.getElementById('nourish-total-depth').textContent=totalFillIn>0?totalFillIn.toFixed(1):'0';
+  document.getElementById('nourish-vol-acre').textContent=totalVol>0?Math.round(totalVol).toLocaleString():'0';
+  ['nourish-deficit-rate','nourish-total-depth','nourish-vol-acre'].forEach(id=>{
+    const el=document.getElementById(id);
+    el.style.color=parseFloat(el.textContent.replace(/,/g,''))>0?'var(--gold)':'var(--marsh-green)';
+  });
+
+  // Nourishment table
+  const nRows=[];
+  for(let i=0;i<milestones.length-1;i++){
+    const y0=milestones[i],y1=milestones[i+1];
+    const mhw0=getDatumAtYear('mhw',y0),mhw1=getDatumAtYear('mhw',y1);
+    const slrRiseIn=(mhw1-mhw0)*12;
+    const accRiseIn=(acc*(y1-y0)/MM_PER_FT)*12;
+    const fillAtStart=getFillDepthAtYear(y0)*12;
+    const periodDef=Math.max(0,slrRiseIn-accRiseIn);
+    const fillNeeded=Math.max(0,fillAtStart>0?fillAtStart+periodDef:periodDef);
+    const volCy=fillNeeded*CY;
+    const noFill=fillNeeded<0.05;
+    const surfFt1=getMarshElevAtYear(y1);
+    const b1=getViableBoundsAtYear(y1);
+    const inZone=surfFt1>=b1.lower&&surfFt1<=b1.upper;
+    const sc=inZone?'var(--marsh-green)':surfFt1<b1.lower?'var(--coral)':'var(--text-dim)';
+    nRows.push(`<tr>
+      <td class="td-yr">${BASE_YR+y0}–${BASE_YR+y1}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;color:${sc};">${surfFt1.toFixed(3)}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;color:var(--text-dim);">${b1.lower.toFixed(2)}–${b1.upper.toFixed(2)}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;">${slrRiseIn.toFixed(2)}"</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;color:var(--marsh-green);">${accRiseIn.toFixed(2)}"</td>
+      <td class="td-net ${noFill?'pos':'warn'}" style="font-family:'DM Mono',monospace;font-size:11px;">${noFill?'✓ None':fillNeeded.toFixed(2)+'"'}</td>
+      <td style="font-family:'DM Mono',monospace;font-size:11px;color:${noFill?'var(--marsh-green)':'var(--gold)'};">${noFill?'—':Math.round(volCy).toLocaleString()+' cy'}</td>
+    </tr>`);
+  }
+  document.getElementById('nourish-table-body').innerHTML=nRows.join('');
+
+  // Nourishment chart data
+  const fillByYear=[];
+  for(let y=0;y<=horizon;y++){
+    const fillIn=getFillDepthAtYear(y)*12;
+    fillByYear.push({yr:y,fillIn,volCy:fillIn*CY});
+  }
+
+  drawChart();
+  drawNourishChart(fillByYear);
+}
+
+// Initialise on load
+window.addEventListener('load', () => { update(); });
+window.addEventListener('resize', () => { update(); });
+</script>
+</body>
+</html>
